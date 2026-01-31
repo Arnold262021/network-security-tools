@@ -1,0 +1,23 @@
+# Escáner de Puertos Multihilo - Dependencias
+# ============================================
+#
+# Este proyecto utiliza exclusivamente librerías estándar de Python 3.
+# No se requiere instalación de paquetes externos.
+#
+# Librerías estándar utilizadas:
+# - socket      : Comunicación de red TCP/IP
+# - threading   : Procesamiento multihilo
+# - argparse    : Parsing de argumentos CLI
+# - queue       : Cola thread-safe para workers
+# - datetime    : Manejo de fechas y tiempos
+# - sys         : Funciones del sistema
+# - typing      : Type hints para mejor documentación
+#
+# Requisitos mínimos:
+# - Python >= 3.7
+#
+# Para verificar tu versión de Python:
+#   python --version
+#
+# Para ejecutar el escáner:
+#   python scanner.py -t <IP_OBJETIVO> -p <RANGO_PUERTOS>
