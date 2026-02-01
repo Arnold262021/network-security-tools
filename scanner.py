@@ -100,7 +100,10 @@ class PortScanner:
         
         # Estructuras thread-safe para resultados
         self.open_ports: List[int] = []
+        self.filtered_ports: List[int] = []
+        self.closed_ports: int = 0
         self.results: Dict[int, Dict] = {}
+        self.filtered_results: Dict[int, Dict] = {}
         self.lock = threading.Lock()
         
         # Cola de puertos para los workers
@@ -198,7 +201,7 @@ class PortScanner:
         except Exception:
             return ""
     
-    def scan_port(self, port: int) -> Optional[Dict]:
+    def scan_port(self, port: int) -> Dict:
         """
         Escanea un puerto individual en el objetivo.
         
@@ -209,8 +212,10 @@ class PortScanner:
             port: Número de puerto a escanear.
             
         Returns:
-            dict: Información del puerto si está abierto, None si está cerrado.
+            dict: Información del puerto con estado (open, closed, filtered).
         """
+        service = self._get_service_name(port)
+        
         try:
             # Crear socket TCP
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -222,7 +227,6 @@ class PortScanner:
             if result == 0:
                 # Puerto abierto - intentar banner grabbing
                 banner = self.grab_banner(sock, port)
-                service = self._get_service_name(port)
                 
                 port_info = {
                     'port': port,
@@ -235,22 +239,42 @@ class PortScanner:
                 return port_info
             else:
                 sock.close()
-                return None
+                # Puerto cerrado (conexión rechazada)
+                return {
+                    'port': port,
+                    'state': 'closed',
+                    'service': service,
+                    'banner': ''
+                }
                 
         except socket.timeout:
-            if self.verbose:
-                print(f"  [TIMEOUT] Puerto {port}")
-            return None
+            # Puerto filtrado (sin respuesta - posible firewall)
+            return {
+                'port': port,
+                'state': 'filtered',
+                'service': service,
+                'banner': '',
+                'reason': 'timeout - posible firewall'
+            }
             
         except socket.error as e:
-            if self.verbose:
-                print(f"  [ERROR] Puerto {port}: {e}")
-            return None
+            # Error de conexión - considerar como cerrado
+            return {
+                'port': port,
+                'state': 'closed',
+                'service': service,
+                'banner': '',
+                'reason': str(e)
+            }
             
         except Exception as e:
-            if self.verbose:
-                print(f"  [EXCEPCIÓN] Puerto {port}: {e}")
-            return None
+            return {
+                'port': port,
+                'state': 'closed',
+                'service': service,
+                'banner': '',
+                'reason': str(e)
+            }
     
     def _get_service_name(self, port: int) -> str:
         """
@@ -282,17 +306,24 @@ class PortScanner:
             # Escanear el puerto
             result = self.scan_port(port)
             
-            if result:
-                # Puerto abierto - agregar a resultados de forma thread-safe
-                with self.lock:
+            with self.lock:
+                if result['state'] == 'open':
+                    # Puerto abierto
                     self.open_ports.append(port)
                     self.results[port] = result
-                    
-                    # Mostrar resultado inmediatamente
                     self._print_port_result(result)
-            
-            # Actualizar contador
-            with self.lock:
+                    
+                elif result['state'] == 'filtered':
+                    # Puerto filtrado (timeout/firewall)
+                    self.filtered_ports.append(port)
+                    self.filtered_results[port] = result
+                    self._print_filtered_result(result)
+                    
+                else:
+                    # Puerto cerrado - solo contar
+                    self.closed_ports += 1
+                
+                # Actualizar contador
                 self.ports_scanned += 1
             
             # Marcar tarea como completada
@@ -309,7 +340,7 @@ class PortScanner:
         service = result['service']
         banner = result['banner']
         
-        print(f"  [+] Puerto {port:5d}/tcp  ABIERTO  {service}")
+        print(f"  [+] Puerto {port:5d}/tcp  ABIERTO    {service}")
         
         if banner and self.verbose:
             # Mostrar banner en líneas separadas si es largo
@@ -317,6 +348,22 @@ class PortScanner:
             for line in banner_lines:
                 if line.strip():
                     print(f"      |-- Banner: {line.strip()[:80]}")
+    
+    def _print_filtered_result(self, result: Dict) -> None:
+        """
+        Imprime el resultado de un puerto filtrado encontrado.
+        
+        Args:
+            result: Diccionario con información del puerto.
+        """
+        port = result['port']
+        service = result['service']
+        reason = result.get('reason', 'sin respuesta')
+        
+        print(f"  [?] Puerto {port:5d}/tcp  FILTRADO   {service}")
+        
+        if self.verbose:
+            print(f"      |-- Razon: {reason}")
     
     def run_scan(self) -> Dict[int, Dict]:
         """
@@ -377,7 +424,7 @@ class PortScanner:
         print(f"  Inicio:      {self.start_time.strftime('%Y-%m-%d %H:%M:%S')}")
     
     def _print_scan_summary(self) -> None:
-        """Imprime el resumen del escaneo."""
+        """Imprime el resumen del escaneo con estadísticas completas."""
         duration = (self.end_time - self.start_time).total_seconds()
         
         print(f"\n{'=' * 60}")
@@ -385,10 +432,14 @@ class PortScanner:
         print(f"{'=' * 60}")
         print(f"  Puertos escaneados: {self.ports_scanned}")
         print(f"  Puertos abiertos:   {len(self.open_ports)}")
+        print(f"  Puertos cerrados:   {self.closed_ports}")
+        print(f"  Puertos filtrados:  {len(self.filtered_ports)}")
         print(f"  Duracion:           {duration:.2f} segundos")
-        print(f"  Velocidad:          {self.ports_scanned / duration:.0f} puertos/seg")
+        if duration > 0:
+            print(f"  Velocidad:          {self.ports_scanned / duration:.0f} puertos/seg")
         print(f"{'=' * 60}\n")
-    
+
+
     def print_results(self) -> None:
         """
         Muestra todos los resultados del escaneo de forma formateada.
